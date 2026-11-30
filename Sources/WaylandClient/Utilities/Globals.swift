@@ -17,15 +17,14 @@ public enum GlobalsError: Error {
 }
 
 public final class Globals {
-    public let registry: WlRegistry
+    public var registry: WlRegistry!
     private var connection: Connection {
-        registry.connection
+        registry.inner.connection
     }
     public private(set) var globals: [Global] = []
 
     public init(connection: Connection, roundtrip: Bool = true) throws {
-        self.registry = try connection.display.getRegistry()
-        registry.onEvent = { [weak self] event in
+        self.registry = try connection.display.getRegistry { [weak self] event in
             guard let self else { return }
             switch event {
             case .global(let name, let interfaceName, let version):

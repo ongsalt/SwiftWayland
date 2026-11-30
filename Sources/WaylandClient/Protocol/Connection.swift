@@ -29,7 +29,10 @@ public final class Connection: @unchecked Sendable {
         return state.withLock { state in
             if let display = state.display { return display }
             let display = WlDisplay(
-                id: 1, version: 1, queue: mainQueue, raw: rawDisplay, connection: self)
+                from: ProxyInner(
+                    id: 1, version: 1, raw: rawDisplay, queue: mainQueue, connection: self),
+                listener: nil
+            )
             state.display = display
             return display
         }
@@ -61,6 +64,7 @@ public final class Connection: @unchecked Sendable {
         _ interface: Output.Type,
         _ version: UInt32,
         _ queue: EventQueue?,
+        _ listener: Output.Listener?,
         destructor: Bool = false,
         _ args: borrowing [Arg],
     ) -> Output {
@@ -72,7 +76,7 @@ public final class Connection: @unchecked Sendable {
             destructor: destructor,
             args: args
         )!
-        return self.createSwiftObject(from: proxy, type: interface)
+        return self.createSwiftObject(from: proxy, listener: listener, type: interface)
     }
 
     public func send(
@@ -128,7 +132,7 @@ public final class Connection: @unchecked Sendable {
                 defered.append { buffer?.deallocate() }
                 arguments.append(wl_argument(s: buffer?.baseAddress))
             case .object(let proxy):
-                arguments.append(wl_argument(o: proxy?.raw))
+                arguments.append(wl_argument(o: proxy?.inner.raw))
             case .newId:
                 // gonna be ignored anyway
                 arguments.append(wl_argument())
@@ -146,36 +150,27 @@ public final class Connection: @unchecked Sendable {
                 0
             }
 
-        return withRawProxy(of: proxy, on: queue) { parent in
+        return proxy.inner.withQueue(queue) { parent in
             wl_proxy_marshal_array_flags(parent, opcode, interfacePtr, version, flags, &arguments)
         }
     }
 
-    func createSwiftObject<T: Proxy>(from raw: OpaquePointer, type: T.Type) -> T {
-        let instance = T(
+    func createSwiftObject<T: Proxy>(from raw: OpaquePointer, listener: T.Listener?, type: T.Type)
+        -> T
+    {
+        let inner = ProxyInner(
             id: wl_proxy_get_id(raw),
             version: wl_proxy_get_version(raw),
-            queue: self.queue(for: wl_proxy_get_queue(raw)),
             raw: raw,
+            queue: self.queue(for: wl_proxy_get_queue(raw)),
             connection: self
         )
+
+        let instance = T(from: inner, listener: listener)
 
         wl_proxy_add_dispatcher(
             raw, dispatcherFunction, nil, Unmanaged.passUnretained(instance).toOpaque())
         return instance
-    }
-
-    func withRawProxy<T>(
-        of parent: any Proxy, on queue: EventQueue? = nil, body: (OpaquePointer) -> T
-    ) -> T {
-        guard let queue else { return body(parent.raw) }
-
-        // Proxies created through a wrapper are assigned to the wrapper's queue
-        let wrapper = OpaquePointer(wl_proxy_create_wrapper(UnsafeMutableRawPointer(parent.raw)))!
-        wl_proxy_set_queue(wrapper, queue.raw)
-        defer { wl_proxy_wrapper_destroy(UnsafeMutableRawPointer(wrapper)) }
-
-        return body(wrapper)
     }
 
     public func createEventQueue(name: String? = nil) -> EventQueue {
@@ -200,12 +195,6 @@ public final class Connection: @unchecked Sendable {
             fatalError("Proxy belongs to an event queue that was already released")
         }
         return queue
-    }
-
-    public func destroy(_ proxy: any Proxy) {
-        if let p = proxy as? BaseProxy, !p.markDead() { return }
-        wl_proxy_set_user_data(proxy.raw, nil)
-        wl_proxy_destroy(proxy.raw)
     }
 
     @discardableResult
@@ -241,6 +230,23 @@ public final class Connection: @unchecked Sendable {
 
     deinit {
         disconnect()
+    }
+}
+
+extension ProxyInner {
+    func withQueue<T>(
+        _ queue: EventQueue? = nil,
+        body: (OpaquePointer) -> T
+    ) -> T {
+        guard let queue else { return body(raw) }
+
+        // Proxies created through a wrapper are assigned to the wrapper's queue
+        let wrapper = OpaquePointer(
+            wl_proxy_create_wrapper(UnsafeMutableRawPointer(raw)))!
+        wl_proxy_set_queue(wrapper, queue.raw)
+        defer { wl_proxy_wrapper_destroy(UnsafeMutableRawPointer(wrapper)) }
+
+        return body(wrapper)
     }
 }
 
@@ -301,10 +307,8 @@ extension Proxy {
         do {
             var reader = CArgumentReader(args, parent: self)
             let event = try Self.Event(from: &reader, opcode: opcode)
-            self.onEvent?(event)
-            if event.isDestructor {
-                self.connection.destroy(self)
-            }
+            self.listener?(event)
+            if event.isDestructor { inner.destroy() }
             return true
         } catch {
             print(error)

@@ -99,7 +99,7 @@ public func write<Output: TextOutputStream>(
     if !noImport {
         gen << "import WaylandClient"
     }
-    gen.add()
+    gen.newLine()
 
     if let traits {
         gen.add("#if \(traits)")
@@ -112,7 +112,7 @@ public func write<Output: TextOutputStream>(
 
     for p in protocols {
         p.generate(gen)
-        gen.add()
+        gen.newLine()
     }
 
     if namespace != nil {

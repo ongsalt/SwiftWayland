@@ -7,7 +7,6 @@ public final class EventQueue: @unchecked Sendable {
     let raw: OpaquePointer
     // Keeps the display connected until this queue is destroyed.
     let connection: Connection
-
     var rawDisplay: OpaquePointer { connection.rawDisplay }
 
     init(raw: OpaquePointer, connection: Connection) {
@@ -20,6 +19,18 @@ public final class EventQueue: @unchecked Sendable {
         return String(cString: ptr)
     }
 
+    // Proxies retain their queue, so by now every proxy on it has been destroyed.
+    // The default queue belongs to the display, which frees it on disconnect.
+    deinit {
+        if raw != connection.rawMainQueue {
+            wl_event_queue_destroy(raw)
+        }
+    }
+}
+
+// MARK: Raw c api
+
+extension EventQueue {
     /// Blocks until events arrive, then dispatches all pending events on this queue.
     @discardableResult
     public func dispatch() -> Int32 {
@@ -51,12 +62,41 @@ public final class EventQueue: @unchecked Sendable {
         guard wl_display_prepare_read_queue(rawDisplay, raw) == 0 else { return nil }
         return ReadGuard(display: rawDisplay)
     }
+}
 
-    // Proxies retain their queue, so by now every proxy on it has been destroyed.
-    // The default queue belongs to the display, which frees it on disconnect.
-    deinit {
-        if raw != connection.rawMainQueue {
-            wl_event_queue_destroy(raw)
-        }
+public final class Queue {
+    // used when creating object on another queue
+    public struct Handle: @unchecked Sendable {
+        let queue: Queue
     }
+
+    public var handle: Handle { Handle(queue: self) }
+}
+
+protocol QueueProtocol {
+    var queue: Queue { get }
+}
+
+extension Queue: QueueProtocol {
+    var queue: Queue { self }
+}
+
+extension Queue.Handle: QueueProtocol {}
+
+actor RenderActor {
+    let queue: Queue = Queue()
+
+    func ashdfiusd() {
+        let q = Queue()
+        recv {
+            q.handle
+        }
+
+        q.handle
+    }
+}
+
+// sending is signature only
+func recv(fn: @escaping () -> Void) {
+
 }

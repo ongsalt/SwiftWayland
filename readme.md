@@ -12,7 +12,7 @@ A Wayland client library for Swift.
 let connection = Connection()
 let display = connection.display
 
-try display.sync { print($0) }
+let sync = try display.sync { print($0) }
 
 let globals = try Globals(connection: connection)
 connection.roundtrip()

@@ -4,6 +4,7 @@ struct CArgumentReader: ArgumentReader {
     var current: UnsafePointer<wl_argument>
     let parent: any Proxy
 
+    // TODO: accept just a connection
     init(_ args: UnsafePointer<wl_argument>, parent: any Proxy) {
         self.current = args
         self.parent = parent
@@ -64,6 +65,6 @@ struct CArgumentReader: ArgumentReader {
     }
 
     mutating func newId<P>(type: P.Type) -> P where P: Proxy {
-        parent.connection.createSwiftObject(from: consume().o, type: type)
+        parent.inner.connection.createSwiftObject(from: consume().o, listener: nil, type: P.self)
     }
 }

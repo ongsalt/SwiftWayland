@@ -4,13 +4,13 @@ struct TypeConversion {
     static func swiftType(of argument: Argument, forceOptional: Bool? = nil, isInput: Bool = false)
         -> String
     {
-        if argument.interface == "wl_callback" {
-            if isInput {
-                return "@escaping (UInt32) -> Void"
-            } else {
-                return "WlCallback"
-            }
-        }
+        // if argument.interface == "wl_callback" {
+        //     if isInput {
+        //         return "@escaping (UInt32) -> Void"
+        //     } else {
+        //         return "WlCallback"
+        //     }
+        // }
 
         let ty =
             switch argument.type {

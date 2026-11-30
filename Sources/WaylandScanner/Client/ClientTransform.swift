@@ -34,16 +34,16 @@ public func transform(
                 var callbacks: [ArgumentDeclaration] = []
 
                 for (index, arg) in request.arguments.enumerated() {
-                    if arg.interface == "wl_callback" {
-                        let a = ArgumentDeclaration(
-                            name: arg.name.lowerCamel,
-                            arg: arg,
-                        )
+                    // if arg.interface == "wl_callback" {
+                    //     let a = ArgumentDeclaration(
+                    //         name: arg.name.lowerCamel,
+                    //         arg: arg,
+                    //     )
 
-                        arguments.append(a)
-                        callbacks.append(a)
-                        continue
-                    }
+                    //     arguments.append(a)
+                    //     callbacks.append(a)
+                    //     continue
+                    // }
 
                     var externalName: String? = nil
                     // setMode(mode:) -> setMode(_:)
@@ -117,7 +117,8 @@ public func transform(
                 },
                 isDestructor: event.type == .destructor
             )
-        }
+        },
+        hasDeinit: name != "WlDisplay" // own by connection
     )
 }
 

@@ -19,6 +19,7 @@ public struct ProxyDeclaration: Sendable {
     var methods: [MethodDeclaration]
     var enums: [EnumDeclaration] = []
     var events: [EventDeclaration] = []
+    var hasDeinit: Bool = true
 }
 
 // outgoing message

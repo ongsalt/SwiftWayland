@@ -6,10 +6,10 @@ extension ProtocolDeclaration: Code {
     public func generate<Output: TextOutputStream>(_ gen: Generator<Output>) {
         for c in self.classes {
             c.generate(gen)
-            gen.add()
+            gen.newLine()
         }
 
-        gen.add()
+        gen.newLine()
         gen.add(
             """
             public let \(self.name.gravedIfNeeded)Protocol = Protocol(
@@ -28,21 +28,29 @@ extension ProxyDeclaration: Code {
         if let docc = self.description?.docc {
             gen.add(docc: docc)
         }
-        gen.block("public final class \(self.name): BaseProxy, Proxy {") {
+        gen.block("public final class \(self.name): Proxy {") {
             gen.add(
                 """
-                public var onEvent: ((Event) -> Void)?
+                public var inner: ProxyInner
+                public let listener: Listener?
                 public static let interface: Interface =
                 """
             )
+
             gen.indent {
                 gen.walk(node: self.interface)
+            }
+
+            gen.newLine()
+            gen.block("public init(from inner: consuming ProxyInner, listener: Listener?) {") {
+                gen << "self.inner = inner"
+                gen << "self.listener = listener"
             }
 
             for method in self.methods {
                 // method.generate(gen)
                 gen.walk(node: method)
-                gen.add()
+                gen.newLine()
             }
 
             gen.add(
@@ -55,13 +63,20 @@ extension ProxyDeclaration: Code {
 
             for e in self.enums {
                 e.generate(gen)
-                gen.add()
+                gen.newLine()
             }
 
             if self.events.isEmpty {
                 gen.add("public typealias Event = NoEvent")
             } else {
                 gen.walk(node: self.events)
+            }
+
+            if hasDeinit {
+                gen.newLine()
+                gen.block("deinit {") {
+                    gen << "inner.destroy()"
+                }
             }
         }
     }
@@ -96,7 +111,7 @@ extension MethodDeclaration: Code {
             }
 
         // returns docc
-        // TODO: multipl return value docc
+        // TODO: multiple return value docc
         if let outNode {
             if let summary = outNode.arg.summary {
                 gen.add(docc: "")
@@ -132,7 +147,7 @@ extension MethodDeclaration: Code {
         }
 
         if outNode != nil {
-            params.append("queue \(QUEUE_INNER_NAME): EventQueue? = nil")
+            params.append("on \(QUEUE_INNER_NAME): EventQueue? = nil")
         }
 
         let returnType: String? =
@@ -150,60 +165,64 @@ extension MethodDeclaration: Code {
                 ""
             }
 
+        // listener for object creation
+        if let returnType, outNode != nil {
+            params.append("listener: \(returnType).Listener? = nil")
+        }
+
         let args = params.joined(separator: ", ")
         gen.block(
             "public func \(name.gravedIfNeeded)(\(args)) throws(WaylandProxyError)\(returnString) {"
         ) {
             // State check
-            gen.add(
-                "guard self.isAlive else { throw WaylandProxyError.destroyed }"
-            )
+            gen.add("guard inner.isAlive else { throw WaylandProxyError.destroyed }")
 
             // Version check
             if let since {
                 gen.add(
-                    "guard self.version >= \(since) else { throw WaylandProxyError.unsupportedVersion(current: self.version, required: \(since)) }"
+                    "guard inner.version >= \(since) else { throw WaylandProxyError.unsupportedVersion(current: inner.version, required: \(since)) }"
                 )
             }
 
-            var callStatement =
+            var sendMethod =
                 if outNode != nil {
-                    "connection.sendConstructor"
+                    "inner.connection.sendConstructor"
                 } else {
-                    "connection.send"
+                    "inner.connection.send"
                 }
 
             // returns.count will not be > 1
             // create anything involving newId (infer from returns)
 
             if !self.returns.isEmpty {
-                callStatement = "let \(self.returns[0].name.gravedIfNeeded) = \(callStatement)"
+                sendMethod = "let \(self.returns[0].name.gravedIfNeeded) = \(sendMethod)"
             } else if !self.callbacks.isEmpty {
-                callStatement = "let _\(self.callbacks[0].name) = \(callStatement)"
+                sendMethod = "let _\(self.callbacks[0].name) = \(sendMethod)"
             }
 
-            var args = [
+            var sendArgs = [
                 "self",
                 "\(self.requestId)",
             ]
 
             if let outNode {
                 let ty = TypeConversion.swiftType(of: outNode.arg, forceOptional: false)
-                args.append("\(ty).self")
+                sendArgs.append("\(ty).self")
                 // if !self.returns.isEmpty {
-                args.append("version")
+                sendArgs.append("inner.version")
                 // }
-                args.append(QUEUE_INNER_NAME)
+                sendArgs.append(QUEUE_INNER_NAME)
+                sendArgs.append("listener")
             }
 
-            let argString = args.joined(separator: ", ")
+            let sendArgString = sendArgs.joined(separator: ", ")
 
             let conversions = self.messageArguments.map {
                 TypeConversion.swiftToArg(swiftName: $0.name.gravedIfNeeded, argument: $0.arg)
             }
 
             gen.closures(of: conversions.lazy.compactMap(\.wrapping)) {
-                gen.block("\(callStatement)(\(argString), [", endWith: "])") {
+                gen.block("\(sendMethod)(\(sendArgString), [", endWith: "])") {
                     for (expr, _) in conversions {
                         gen << "\(expr),"
                     }
@@ -216,7 +235,7 @@ extension MethodDeclaration: Code {
             }
 
             if self.isDestructor {
-                gen << "connection.destroy(self)"
+                gen << "inner.destroy()"
             }
 
             // Return
@@ -259,7 +278,7 @@ extension EnumDeclaration: Code {
                 for (index, c) in self.cases.enumerated() {
                     gen.walk(node: c)
                     if index != self.cases.count - 1 {
-                        gen.add()
+                        gen.newLine()
                     }
                 }
             }
@@ -271,7 +290,7 @@ extension EnumDeclaration: Code {
                 gen.block("public init(rawValue: UInt32) {", endWith: "}") {
                     gen << "self.rawValue = rawValue"
                 }
-                gen.add()
+                gen.newLine()
                 for (index, c) in self.cases.enumerated() {
                     if let summary = c.summary {
                         gen.add(docc: summary)
@@ -283,7 +302,7 @@ extension EnumDeclaration: Code {
                             << "public static let \(c.name.gravedIfNeeded) = \(name)(rawValue: \(c.value))"
                     }
                     if index != self.cases.count - 1 {
-                        gen.add()
+                        gen.newLine()
                     }
                 }
             }
@@ -307,7 +326,7 @@ extension Array: Code where Element == EventDeclaration {
         gen.block("public enum Event: MessageProtocol {") {
             for event in self {
                 event.generate(gen)
-                gen.add()
+                gen.newLine()
             }
 
             // isDestructor
@@ -331,7 +350,7 @@ extension Array: Code where Element == EventDeclaration {
                         }
                     }
                 }
-                gen.add()
+                gen.newLine()
             }
 
             // decoding function

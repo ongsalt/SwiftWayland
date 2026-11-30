@@ -14,7 +14,7 @@ public final class Generator<Output: TextOutputStream> {
         }
     }
 
-    public func add() {
+    public func newLine() {
         outputStream.write("\n")
     }
 

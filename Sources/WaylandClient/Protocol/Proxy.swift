@@ -3,18 +3,12 @@ import Synchronization
 
 public protocol Proxy: AnyObject, Identifiable {
     associatedtype Event: MessageProtocol = NoEvent
+    typealias Listener = (Event) -> Void
 
-    var connection: Connection { get }
-    var queue: EventQueue { get }
+    var inner: ProxyInner { get set }
+    var listener: Listener? { get }
 
-    var raw: OpaquePointer { get }
-    var id: UInt32 { get }
-    var version: UInt32 { get }
-
-    var isAlive: Bool { get }
-    var onEvent: ((Event) -> Void)? { get }
-
-    init(id: UInt32, version: UInt32, queue: EventQueue, raw: OpaquePointer, connection: Connection)
+    init(from: consuming ProxyInner, listener: Listener?)
 
     static var interface: Interface { get }
     static var `protocol`: Protocol { get }
@@ -32,44 +26,37 @@ extension Proxy {
             return $0.interfaces[self.interface.name]!
         }
     }
+
+    /// Destroy client side proxy
+    public func destroyProxy() {
+        inner.destroy()
+    }
 }
 
-/// This class is for codegen convenience. Please dont extends it.
-open class BaseProxy {
-    public let raw: OpaquePointer
-    public let connection: Connection
-    public let queue: EventQueue
+public struct ProxyInner: ~Copyable, @unchecked Sendable {
     public let id: UInt32
     public let version: UInt32
-
-    // Only guarantees a single destroy
-    // Ordering against the C proxy comes from libwayland's display mutex.
+    public let raw: OpaquePointer
+    public let queue: EventQueue
+    public let connection: Connection
     private let _isAlive = Atomic<Bool>(true)
+}
 
+extension ProxyInner {
     public var isAlive: Bool {
         _isAlive.load(ordering: .relaxed)
     }
 
-    package func markDead() -> Bool {
+    @discardableResult
+    func markDead() -> Bool {
         _isAlive.exchange(false, ordering: .relaxed)
     }
 
-    public typealias Event = NoEvent
-
-    public required init(
-        id: UInt32, version: UInt32, queue: EventQueue, raw: OpaquePointer, connection: Connection
-    ) {
-        self.id = id
-        self.version = version
-        self.queue = queue
-        self.raw = raw
-        self.connection = connection
-    }
-
-    deinit {
-        if self is WlDisplay { return }
-        if let p = self as? any Proxy {
-            connection.destroy(p)
+    public mutating func destroy() {
+        if isAlive {
+            markDead()
+            wl_proxy_set_user_data(raw, nil)
+            wl_proxy_destroy(raw)
         }
     }
 }
