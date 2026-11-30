@@ -28,11 +28,11 @@ extension ProxyDeclaration: Code {
         if let docc = self.description?.docc {
             gen.add(docc: docc)
         }
-        gen.block("public final class \(self.name): Proxy {") {
+        gen.block("public final class \(self.name): Proxy, Sendable {") {
             gen.add(
                 """
-                public var inner: ProxyInner
-                public let listener: Listener?
+                public let inner: ProxyInner
+                nonisolated(unsafe) public let listener: Listener?
                 public static let interface: Interface =
                 """
             )

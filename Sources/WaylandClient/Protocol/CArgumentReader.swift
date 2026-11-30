@@ -65,6 +65,10 @@ struct CArgumentReader: ArgumentReader {
     }
 
     mutating func newId<P>(type: P.Type) -> P where P: Proxy {
-        parent.inner.connection.createSwiftObject(from: consume().o, listener: nil, type: P.self)
+        parent.connection.createSwiftObject(from: consume().o, listener: nil, type: P.self)
     }
+}
+
+private extension Proxy {
+    var connection: Connection { inner.connection }
 }

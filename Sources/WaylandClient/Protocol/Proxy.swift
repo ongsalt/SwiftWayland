@@ -1,11 +1,12 @@
 import CWayland
 import Synchronization
 
-public protocol Proxy: AnyObject, Identifiable {
+public protocol Proxy: AnyObject, Identifiable, Sendable {
     associatedtype Event: MessageProtocol = NoEvent
     typealias Listener = (Event) -> Void
 
-    var inner: ProxyInner { get set }
+    var inner: ProxyInner { get }
+    // TODO: this should not be public
     var listener: Listener? { get }
 
     init(from: consuming ProxyInner, listener: Listener?)
@@ -34,12 +35,16 @@ extension Proxy {
 }
 
 public struct ProxyInner: ~Copyable, @unchecked Sendable {
-    public let id: UInt32
-    public let version: UInt32
-    public let raw: OpaquePointer
-    public let queue: EventQueue
-    public let connection: Connection
+    public var id: UInt32
+    public var version: UInt32
+    public var raw: OpaquePointer
+    public var queue: EventQueue
+    public var connection: Connection
     private let _isAlive = Atomic<Bool>(true)
+}
+
+extension Proxy {
+    var raw: OpaquePointer { inner.raw }
 }
 
 extension ProxyInner {
@@ -52,17 +57,13 @@ extension ProxyInner {
         _isAlive.exchange(false, ordering: .relaxed)
     }
 
-    public mutating func destroy() {
+    public func destroy() {
         if isAlive {
             markDead()
             wl_proxy_set_user_data(raw, nil)
             wl_proxy_destroy(raw)
         }
     }
-}
-
-public struct NoEvent: MessageProtocol {
-    public init(from reader: inout some ArgumentReader, opcode: UInt32) throws(DecodingError) {}
 }
 
 public enum DecodingError: Error {
@@ -77,6 +78,10 @@ public protocol MessageProtocol {
 
 extension MessageProtocol {
     public var isDestructor: Bool { false }
+}
+
+public struct NoEvent: MessageProtocol {
+    public init(from reader: inout some ArgumentReader, opcode: UInt32) throws(DecodingError) {}
 }
 
 // only wire type

@@ -132,7 +132,7 @@ public final class Connection: @unchecked Sendable {
                 defered.append { buffer?.deallocate() }
                 arguments.append(wl_argument(s: buffer?.baseAddress))
             case .object(let proxy):
-                arguments.append(wl_argument(o: proxy?.inner.raw))
+                arguments.append(wl_argument(o: proxy?.raw))
             case .newId:
                 // gonna be ignored anyway
                 arguments.append(wl_argument())

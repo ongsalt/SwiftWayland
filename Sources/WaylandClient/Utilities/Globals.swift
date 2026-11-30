@@ -1,5 +1,6 @@
 // This file is ported version of https://github.com/Smithay/wayland-rs/blob/master/wayland-client/src/globals.rs
 import Glibc
+@_exported import SwiftWaylandCommon
 
 public struct Global {
     let name: UInt32
@@ -71,4 +72,24 @@ public final class Globals {
         return registry.bind(name: global.name, version: version, interface: T.self, queue: queue)
     }
 
+}
+
+extension WlRegistry {
+    public func bind<T>(name: UInt32, version: UInt32, interface: T.Type, queue: EventQueue? = nil)
+        -> T
+    where T: Proxy {
+        inner.connection.sendConstructor(
+            self, 0,
+            interface,
+            version,
+            queue,
+            nil,
+            [
+                .uint(name),
+                .string(interface.interface.name),
+                .uint(version),
+                .newId,
+            ]
+        )
+    }
 }
