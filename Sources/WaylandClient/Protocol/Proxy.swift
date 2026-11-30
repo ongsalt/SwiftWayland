@@ -25,6 +25,7 @@ extension Proxy {
         _read { yield Self.interface }
     }
 
+    // TODO: reduce lock traffic, may be put a flag in each Proxy static field
     static func ensureLoaded() -> UnsafePointer<wl_interface> {
         return CRuntimeInfo.shared.withLock {
             $0.addIfNotExists(protocol: self.protocol)
@@ -131,3 +132,31 @@ public enum WaylandProxyError: Error {
     case destroyed
     case unsupportedVersion(current: UInt32, required: UInt32)
 }
+
+// final class Parent: Sendable {
+//     // var count = 1
+//     func makeA() -> A { A() }
+// }
+
+// class A {}
+// actor Act {
+//     func shit(a: A) {
+
+//     }
+// }
+
+// @dynamicMemberLookup
+// struct Wrapper<T: AnyObject> {
+//     let instance: T
+//     subscript<S>(dynamicMember key: KeyPath<T, S>) -> String {
+//         let k = instance[keyPath: key]
+//         return "key"
+//     }
+// }
+
+// func tayfdty(_ p: Parent) async {
+//     let a = p.makeA()
+
+//     let act = Act()
+//     await act.shit(a: a)
+// }

@@ -1,7 +1,7 @@
 # SwiftWayland
 A Wayland client library for Swift.
 
-> Experimental - use at your own risk.
+> Experimental - multithreading is not yet supported.
 
 
 # Usage
@@ -70,4 +70,5 @@ apt install libwayland-dev
 - fix prefix map. may redesign it
 - spi export
 - dlopen libwayland??
+- multithreading...
 
