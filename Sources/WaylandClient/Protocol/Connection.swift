@@ -169,7 +169,7 @@ public final class Connection: @unchecked Sendable {
         let instance = T(from: inner, listener: listener)
 
         wl_proxy_add_dispatcher(
-            raw, dispatcherFunction, nil, Unmanaged.passUnretained(instance).toOpaque())
+            raw, dispatcherFunction, Unmanaged.passUnretained(instance).toOpaque(), nil)
         return instance
     }
 
@@ -287,10 +287,10 @@ extension Array {
 }
 
 // TODO: userData maybe
-public let dispatcherFunction: wl_dispatcher_func_t = { _, target, opcode, _, args in
+public let dispatcherFunction: wl_dispatcher_func_t = { userData, target, opcode, _, args in
     guard
         let target = OpaquePointer(target),
-        let userData = wl_proxy_get_user_data(target),
+        let userData,
         let proxy =
             Unmanaged<AnyObject>.fromOpaque(userData).takeUnretainedValue()
             as? (any Proxy)
@@ -305,7 +305,7 @@ public let dispatcherFunction: wl_dispatcher_func_t = { _, target, opcode, _, ar
 extension Proxy {
     fileprivate func dispatch(opcode: UInt32, args: UnsafePointer<wl_argument>) -> Bool {
         do {
-            var reader = CArgumentReader(args, parent: self)
+            var reader = ArgumentReader(args, parent: self)
             let event = try Self.Event(from: &reader, opcode: opcode)
             self.listener?(event)
             if event.isDestructor { inner.destroy() }

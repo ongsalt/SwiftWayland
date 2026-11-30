@@ -73,7 +73,7 @@ public enum DecodingError: Error {
 
 public protocol MessageProtocol {
     var isDestructor: Bool { get }
-    init(from reader: inout some ArgumentReader, opcode: UInt32) throws(DecodingError)
+    init(from reader: inout ArgumentReader, opcode: UInt32) throws(DecodingError)
 }
 
 extension MessageProtocol {
@@ -81,43 +81,7 @@ extension MessageProtocol {
 }
 
 public struct NoEvent: MessageProtocol {
-    public init(from reader: inout some ArgumentReader, opcode: UInt32) throws(DecodingError) {}
-}
-
-// only wire type
-public protocol ArgumentReader: ~Copyable, ~Escapable {
-    mutating func int() -> Int32
-    mutating func uint() -> UInt32
-    mutating func fd() -> Int32
-    // NON OWNING, do not free this
-    mutating func array() -> UnsafeRawBufferPointer
-
-    mutating func string() -> String
-    mutating func nullableString() -> String?
-
-    mutating func object() -> (any Proxy)?
-    mutating func object<P>(type: P.Type) -> P? where P: Proxy
-
-    // it now can be null when either object is actually nullable OR its dead
-    // mutating func nullableObject() -> (any Proxy)?
-
-    mutating func newId<P: Proxy>(type: P.Type) -> P
-}
-
-extension ArgumentReader {
-    public mutating func fixed() -> Double {
-        Double(self.int()) / 256
-    }
-
-    public mutating func `enum`<T>(_ type: T.Type) throws(DecodingError) -> T
-    where T: RawRepresentable, T.RawValue == UInt32 {
-        let rawValue = self.uint()
-        guard let instance = T(rawValue: rawValue) else {
-            throw .unknownEnumCase(case: rawValue, enumName: String(describing: T.self))
-        }
-        return instance
-    }
-
+    public init(from reader: inout ArgumentReader, opcode: UInt32) throws(DecodingError) {}
 }
 
 public enum WaylandProxyError: Error {
