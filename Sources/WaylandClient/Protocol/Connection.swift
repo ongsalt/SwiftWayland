@@ -2,11 +2,9 @@ import CWayland
 import SwiftWaylandCommon
 import Synchronization
 
-// The raw pointers are immutable and libwayland's display is thread-safe;
-// everything mutable lives in `state`.
-public final class Connection: @unchecked Sendable {
-    let rawDisplay: OpaquePointer
-    let rawMainQueue: OpaquePointer
+public final class Connection: Sendable {
+    nonisolated(unsafe) let rawDisplay: OpaquePointer
+    nonisolated(unsafe) let rawMainQueue: OpaquePointer
 
     private struct State {
         // Proxies and queues retain their connection, so these caches must not retain them.
@@ -18,36 +16,6 @@ public final class Connection: @unchecked Sendable {
 
     private let state = Mutex(State())
 
-    @_spi(Internal)
-    public var fd: Int32 {
-        wl_display_get_fd(rawDisplay)
-    }
-
-    /// Recreate once in a while is fine. we cant hook its `onEvent` anyway
-    public var display: WlDisplay {
-        let mainQueue = self.mainQueue
-        return state.withLock { state in
-            if let display = state.display { return display }
-            let display = WlDisplay(
-                from: ProxyInner(
-                    id: 1, version: 1, raw: rawDisplay, queue: mainQueue, connection: self),
-                listener: nil
-            )
-            state.display = display
-            return display
-        }
-    }
-
-    /// The display's default queue. Recreated when no proxy holds it, like `display`.
-    public var mainQueue: EventQueue {
-        state.withLock { state in
-            if let queue = state.mainQueue { return queue }
-            let queue = EventQueue(raw: rawMainQueue, connection: self)
-            state.mainQueue = queue
-            return queue
-        }
-    }
-
     public init(rawDisplay: OpaquePointer) {
         self.rawDisplay = rawDisplay
         self.rawMainQueue = wl_proxy_get_queue(rawDisplay)!
@@ -56,6 +24,8 @@ public final class Connection: @unchecked Sendable {
     public convenience init() {
         self.init(rawDisplay: wl_display_connect(nil))
     }
+
+    // MARK: Message
 
     // spi?
     public func sendConstructor<Output: Proxy>(
@@ -143,6 +113,7 @@ public final class Connection: @unchecked Sendable {
         if let interface, interfacePtr == nil {
             fatalError("Failed to load wl_interface for \(interface.interface.name)")
         }
+
         let flags: UInt32 =
             if destructor {
                 UInt32(WL_MARSHAL_FLAG_DESTROY)
@@ -197,6 +168,48 @@ public final class Connection: @unchecked Sendable {
         return queue
     }
 
+    deinit {
+        disconnect()
+    }
+}
+
+// MARK: Display and Queue
+
+extension Connection {
+    // Recreate once in a while is fine. this is managed by libwayland
+    public var display: WlDisplay {
+        let mainQueue = self.mainQueue
+        return state.withLock { state in
+            if let display = state.display { return display }
+            let display = WlDisplay(
+                from: ProxyInner(
+                    id: 1, version: 1, raw: rawDisplay, queue: mainQueue, connection: self),
+                listener: nil
+            )
+            state.display = display
+            return display
+        }
+    }
+
+    // same reasoning
+    public var mainQueue: EventQueue {
+        state.withLock { state in
+            if let queue = state.mainQueue { return queue }
+            let queue = EventQueue(raw: rawMainQueue, connection: self)
+            state.mainQueue = queue
+            return queue
+        }
+    }
+
+}
+
+// MARK: raw ops
+
+extension Connection {
+    public var fd: Int32 {
+        wl_display_get_fd(rawDisplay)
+    }
+
     @discardableResult
     public func flush() -> Int32 {
         wl_display_flush(rawDisplay)
@@ -226,10 +239,6 @@ public final class Connection: @unchecked Sendable {
 
     public func disconnect() {
         wl_display_disconnect(self.rawDisplay)
-    }
-
-    deinit {
-        disconnect()
     }
 }
 
@@ -285,6 +294,8 @@ extension Array {
         return UnsafeBufferPointer(buffer)
     }
 }
+
+// MARK: Dispatch
 
 // TODO: userData maybe
 public let dispatcherFunction: wl_dispatcher_func_t = { userData, target, opcode, _, args in

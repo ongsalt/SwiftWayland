@@ -1,6 +1,13 @@
 import CWayland
 import Synchronization
 
+// MARK: Proxy
+
+public enum WaylandProxyError: Error {
+    case destroyed
+    case unsupportedVersion(current: UInt32, required: UInt32)
+}
+
 public protocol Proxy: AnyObject, Identifiable, Sendable {
     associatedtype Event: MessageProtocol = NoEvent
     typealias Listener = (Event) -> Void
@@ -16,6 +23,10 @@ public protocol Proxy: AnyObject, Identifiable, Sendable {
 }
 
 extension Proxy {
+    var raw: OpaquePointer { inner.raw }
+
+    public var connection: Connection { inner.connection }
+    public var isAlive: Bool { inner.isAlive }
     public var interface: Interface {
         _read { yield Self.interface }
     }
@@ -43,10 +54,6 @@ public struct ProxyInner: ~Copyable, @unchecked Sendable {
     private let _isAlive = Atomic<Bool>(true)
 }
 
-extension Proxy {
-    var raw: OpaquePointer { inner.raw }
-}
-
 extension ProxyInner {
     public var isAlive: Bool {
         _isAlive.load(ordering: .relaxed)
@@ -66,6 +73,8 @@ extension ProxyInner {
     }
 }
 
+// MARK: Event
+
 public enum DecodingError: Error {
     case unknownEnumCase(case: UInt32, enumName: String)
     case badMessage(opcode: UInt32)
@@ -83,36 +92,3 @@ extension MessageProtocol {
 public struct NoEvent: MessageProtocol {
     public init(from reader: inout ArgumentReader, opcode: UInt32) throws(DecodingError) {}
 }
-
-public enum WaylandProxyError: Error {
-    case destroyed
-    case unsupportedVersion(current: UInt32, required: UInt32)
-}
-
-// final class Parent: Sendable {
-//     // var count = 1
-//     func makeA() -> A { A() }
-// }
-
-// class A {}
-// actor Act {
-//     func shit(a: A) {
-
-//     }
-// }
-
-// @dynamicMemberLookup
-// struct Wrapper<T: AnyObject> {
-//     let instance: T
-//     subscript<S>(dynamicMember key: KeyPath<T, S>) -> String {
-//         let k = instance[keyPath: key]
-//         return "key"
-//     }
-// }
-
-// func tayfdty(_ p: Parent) async {
-//     let a = p.makeA()
-
-//     let act = Act()
-//     await act.shit(a: a)
-// }

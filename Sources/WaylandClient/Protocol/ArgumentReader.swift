@@ -81,7 +81,3 @@ public struct ArgumentReader {
         return instance
     }
 }
-
-extension Proxy {
-    fileprivate var connection: Connection { inner.connection }
-}
