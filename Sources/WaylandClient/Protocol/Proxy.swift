@@ -24,6 +24,7 @@ public protocol Proxy: AnyObject, Identifiable, Sendable {
 
 extension Proxy {
     var raw: OpaquePointer { inner.raw }
+    var queueChannel: FifoQueue<QueuedEvent>? { inner.queue }
 
     public var connection: Connection { inner.connection }
     public var isAlive: Bool { inner.isAlive }
@@ -46,11 +47,11 @@ extension Proxy {
 }
 
 public struct ProxyInner: ~Copyable, @unchecked Sendable {
-    public var id: UInt32
-    public var version: UInt32
-    public var raw: OpaquePointer
-    public var queue: EventQueue
-    public var connection: Connection
+    public let id: UInt32
+    public let version: UInt32
+    public let raw: OpaquePointer
+    let queue: FifoQueue<QueuedEvent>?
+    public let connection: Connection
     private let _isAlive = Atomic<Bool>(true)
 }
 

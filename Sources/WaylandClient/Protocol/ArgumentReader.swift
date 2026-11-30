@@ -27,12 +27,13 @@ public struct ArgumentReader {
         consume().h
     }
 
-    public mutating func array() -> UnsafeRawBufferPointer {
+    public mutating func array() -> [UInt8] {
         let array = consume().a!
-        return UnsafeRawBufferPointer(
-            start: array.pointee.data,
-            count: array.pointee.size
-        )
+        let size = array.pointee.size
+        guard size > 0, let data = array.pointee.data else {
+            return []
+        }
+        return Array(UnsafeRawBufferPointer(start: data, count: size))
     }
 
     public mutating func string() -> String {
@@ -65,7 +66,8 @@ public struct ArgumentReader {
     }
 
     public mutating func newId<P>(type: P.Type) -> P where P: Proxy {
-        parent.connection.createSwiftObject(from: consume().o, listener: nil, type: P.self)
+        parent.connection.createSwiftObject(
+            from: consume().o, queue: parent.queueChannel, listener: nil, type: P.self)
     }
 
     public mutating func fixed() -> Double {

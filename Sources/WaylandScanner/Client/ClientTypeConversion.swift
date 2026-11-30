@@ -24,11 +24,10 @@ struct TypeConversion {
             case .fixed: "Double"
             case .string: "String"
             case .array:
-                // TODO: fix lifetime problem when 6.4 landed
                 if isInput {
                     "RawSpan"
                 } else {
-                    "UnsafeRawBufferPointer"
+                    "[UInt8]"
                 }
             case .fd: "Int32"
             case .object:

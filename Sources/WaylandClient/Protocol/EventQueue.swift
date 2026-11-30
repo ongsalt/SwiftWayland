@@ -2,101 +2,123 @@ import CWayland
 import Glibc
 import SwiftWaylandCommon
 
-// Immutable; libwayland's queue functions are thread-safe.
-public final class EventQueue: @unchecked Sendable {
-    let raw: OpaquePointer
-    // Keeps the display connected until this queue is destroyed.
-    let connection: Connection
-    var rawDisplay: OpaquePointer { connection.rawDisplay }
+struct QueuedEvent: @unchecked Sendable {
+    let dispatch: () -> Void
+}
 
-    init(raw: OpaquePointer, connection: Connection) {
-        self.raw = raw
+// non sendable for safety
+// Not `wl_event_queue`
+public final class EventQueue {
+    let channel: FifoQueue<QueuedEvent>
+    public let connection: Connection
+    public let name: String?
+
+    init(connection: Connection, name: String?) {
+        self.channel = FifoQueue()
         self.connection = connection
+        self.name = name
     }
 
-    public var name: String? {
-        guard let ptr = wl_event_queue_get_name(raw) else { return nil }
-        return String(cString: ptr)
-    }
-
-    // Proxies retain their queue, so by now every proxy on it has been destroyed.
-    // The default queue belongs to the display, which frees it on disconnect.
     deinit {
-        if raw != connection.rawMainQueue {
-            wl_event_queue_destroy(raw)
-        }
+        channel.close()
     }
 }
 
-// MARK: Raw c api
+@available(*, unavailable)
+extension EventQueue: Sendable {}
+
+// MARK: Dispatch
 
 extension EventQueue {
-    /// Blocks until events arrive, then dispatches all pending events on this queue.
+    /// Flushes outgoing requests buffered on the connection.
     @discardableResult
-    public func dispatch() -> Int32 {
-        wl_display_dispatch_queue(rawDisplay, raw)
+    public func flush() -> Int32 {
+        connection.flush()
     }
 
-    /// Dispatches pending events on this queue without reading from the socket.
+    /// Routes any pending events from libwayland and dispatches all events queued
+    /// for this `EventQueue` without blocking on the socket.
+    ///
+    /// Returns the number of events dispatched on this queue, or `-1` on error.
     @discardableResult
     public func dispatchPending() -> Int32 {
-        wl_display_dispatch_queue_pending(rawDisplay, raw)
+        if connection.pumpPending() < 0 {
+            return -1
+        }
+        return drainLocal()
     }
 
-    /// Dispatches events with a timeout. Returns event count, 0 on timeout, -1 on error.
+    /// Blocks until at least one event is available for this queue, then dispatches
+    /// all pending events on this queue.
+    ///
+    /// Returns the number of events dispatched, or `-1` on error.
+    @discardableResult
+    public func dispatch() -> Int32 {
+        while true {
+            let count = dispatchPending()
+            if count != 0 { return count }
+            do {
+                try connection.readEventsBlocking()
+            } catch {
+                return -1
+            }
+        }
+    }
+
+    /// Returns the number of events dispatched, `0` on timeout, or `-1` on error.
     @discardableResult
     public func dispatch(timeout: Duration) -> Int32 {
-        let (seconds, attoseconds) = timeout.components
-        var ts = timespec(tv_sec: Int(seconds), tv_nsec: Int(attoseconds / 1_000_000_000))
-        return wl_display_dispatch_queue_timeout(rawDisplay, raw, &ts)
-    }
+        let initial = dispatchPending()
+        if initial != 0 { return initial }
 
-    /// Blocks until the server has processed all pending requests, dispatching on this queue.
-    @discardableResult
-    public func roundtrip() -> Int32 {
-        wl_display_roundtrip_queue(rawDisplay, raw)
-    }
-
-    /// Prepares to read events into this queue. Returns nil if the queue is non-empty (EAGAIN).
-    public func prepareRead() -> ReadGuard? {
-        guard wl_display_prepare_read_queue(rawDisplay, raw) == 0 else { return nil }
-        return ReadGuard(display: rawDisplay)
-    }
-}
-
-public final class Queue {
-    // used when creating object on another queue
-    public struct Handle: @unchecked Sendable {
-        let queue: Queue
-    }
-
-    public var handle: Handle { Handle(queue: self) }
-}
-
-protocol QueueProtocol {
-    var queue: Queue { get }
-}
-
-extension Queue: QueueProtocol {
-    var queue: Queue { self }
-}
-
-extension Queue.Handle: QueueProtocol {}
-
-actor RenderActor {
-    let queue: Queue = Queue()
-
-    func ashdfiusd() {
-        let q = Queue()
-        recv {
-            q.handle
+        do {
+            if try connection.readEventsBlocking(timeout: timeout) == .timedOut {
+                return 0
+            }
+        } catch {
+            return -1
         }
 
-        q.handle
+        return dispatchPending()
     }
-}
 
-// sending is signature only
-func recv(fn: @escaping () -> Void) {
+    @discardableResult
+    public func roundtrip() -> Int32 {
+        var done = false
+        guard
+            let callback = try? connection.display.sync(
+                on: self,
+                listener: { _ in done = true })
+        else {
+            return -1
+        }
+        defer { _ = callback }
 
+        if connection.flush() < 0 && errno != EAGAIN {
+            return -1
+        }
+
+        var totalDispatched: Int32 = 0
+        while !done {
+            let count = dispatchPending()
+            if count < 0 { return -1 }
+            totalDispatched += count
+            if done { break }
+
+            do {
+                try connection.readEventsBlocking()
+            } catch {
+                return -1
+            }
+        }
+        return totalDispatched
+    }
+
+    private func drainLocal() -> Int32 {
+        let events = channel.takeAll()
+        for event in events {
+            event.dispatch()
+        }
+        return Int32(events.count)
+    }
 }

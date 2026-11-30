@@ -124,7 +124,7 @@ extension MethodDeclaration: Code {
         //     functionHeader.append("consuming")
         // }
 
-        var params = arguments.map { arg in
+        let baseParams = arguments.map { arg in
             let defaultValue = TypeConversion.defaultValue(of: arg.arg)
 
             let defaultValueString =
@@ -146,10 +146,6 @@ extension MethodDeclaration: Code {
                 "\(externalName)\(arg.name.gravedIfNeeded): \(ty)\(defaultValueString)"
         }
 
-        if outNode != nil {
-            params.append("on \(QUEUE_INNER_NAME): EventQueue? = nil")
-        }
-
         let returnType: String? =
             switch returns.count {
             case 0: nil
@@ -165,90 +161,98 @@ extension MethodDeclaration: Code {
                 ""
             }
 
-        // listener for object creation
-        if let returnType, outNode != nil {
-            params.append("listener: \(returnType).Listener? = nil")
+        let conversions = self.messageArguments.map {
+            TypeConversion.swiftToArg(swiftName: $0.name.gravedIfNeeded, argument: $0.arg)
         }
 
-        let args = params.joined(separator: ", ")
-        gen.block(
-            "public func \(name.gravedIfNeeded)(\(args)) throws(WaylandProxyError)\(returnString) {"
-        ) {
-            // State check
-            gen.add("guard inner.isAlive else { throw WaylandProxyError.destroyed }")
-
-            // Version check
-            if let since {
-                gen.add(
-                    "guard inner.version >= \(since) else { throw WaylandProxyError.unsupportedVersion(current: inner.version, required: \(since)) }"
-                )
+        func emitMethod(withQueue: Bool) {
+            var params = baseParams
+            if withQueue, outNode != nil {
+                params.append("on \(QUEUE_INNER_NAME): EventQueue")
+                if let returnType {
+                    params.append("listener: \(returnType).Listener? = nil")
+                }
             }
 
-            var sendMethod =
-                if outNode != nil {
-                    "inner.connection.sendConstructor"
-                } else {
-                    "inner.connection.send"
+            let args = params.joined(separator: ", ")
+            gen.block(
+                "public func \(name.gravedIfNeeded)(\(args)) throws(WaylandProxyError)\(returnString) {"
+            ) {
+                // State check
+                gen.add("guard inner.isAlive else { throw WaylandProxyError.destroyed }")
+
+                // Version check
+                if let since {
+                    gen.add(
+                        "guard inner.version >= \(since) else { throw WaylandProxyError.unsupportedVersion(current: inner.version, required: \(since)) }"
+                    )
                 }
 
-            // returns.count will not be > 1
-            // create anything involving newId (infer from returns)
+                var sendMethod =
+                    if outNode != nil {
+                        "inner.connection.sendConstructor"
+                    } else {
+                        "inner.connection.send"
+                    }
 
-            if !self.returns.isEmpty {
-                sendMethod = "let \(self.returns[0].name.gravedIfNeeded) = \(sendMethod)"
-            } else if !self.callbacks.isEmpty {
-                sendMethod = "let _\(self.callbacks[0].name) = \(sendMethod)"
-            }
+                if !self.returns.isEmpty {
+                    sendMethod = "let \(self.returns[0].name.gravedIfNeeded) = \(sendMethod)"
+                } else if !self.callbacks.isEmpty {
+                    sendMethod = "let _\(self.callbacks[0].name) = \(sendMethod)"
+                }
 
-            var sendArgs = [
-                "self",
-                "\(self.requestId)",
-            ]
+                var sendArgs = [
+                    "self",
+                    "\(self.requestId)",
+                ]
 
-            if let outNode {
-                let ty = TypeConversion.swiftType(of: outNode.arg, forceOptional: false)
-                sendArgs.append("\(ty).self")
-                // if !self.returns.isEmpty {
-                sendArgs.append("inner.version")
-                // }
-                sendArgs.append(QUEUE_INNER_NAME)
-                sendArgs.append("listener")
-            }
-
-            let sendArgString = sendArgs.joined(separator: ", ")
-
-            let conversions = self.messageArguments.map {
-                TypeConversion.swiftToArg(swiftName: $0.name.gravedIfNeeded, argument: $0.arg)
-            }
-
-            gen.closures(of: conversions.lazy.compactMap(\.wrapping)) {
-                gen.block("\(sendMethod)(\(sendArgString), [", endWith: "])") {
-                    for (expr, _) in conversions {
-                        gen << "\(expr),"
+                if let outNode {
+                    let ty = TypeConversion.swiftType(of: outNode.arg, forceOptional: false)
+                    sendArgs.append("\(ty).self")
+                    sendArgs.append("inner.version")
+                    if withQueue {
+                        sendArgs.append(QUEUE_INNER_NAME)
+                        sendArgs.append("listener")
                     }
                 }
-            }
 
-            for callback in self.callbacks {
-                gen
-                    << "_\(callback.name).register(\(callback.name.gravedIfNeeded))"
-            }
+                let sendArgString = sendArgs.joined(separator: ", ")
 
-            if self.isDestructor {
-                gen << "inner.destroy()"
-            }
+                gen.closures(of: conversions.lazy.compactMap(\.wrapping)) {
+                    gen.block("\(sendMethod)(\(sendArgString), [", endWith: "])") {
+                        for (expr, _) in conversions {
+                            gen << "\(expr),"
+                        }
+                    }
+                }
 
-            // Return
-            switch self.returns.count {
-            case 0:
-                break
-            case 1:
-                gen.add("return \(self.returns[0].name)")
-            default:
-                fatalError("Cannot return more than 1 value at: \(self.requestName)")
-            // gen.add("return (\(self.returns.map(\.name).joined(separator: ", ")))")
+                for callback in self.callbacks {
+                    gen
+                        << "_\(callback.name).register(\(callback.name.gravedIfNeeded))"
+                }
 
+                if self.isDestructor {
+                    gen << "inner.destroy()"
+                }
+
+                // Return
+                switch self.returns.count {
+                case 0:
+                    break
+                case 1:
+                    gen.add("return \(self.returns[0].name)")
+                default:
+                    fatalError("Cannot return more than 1 value at: \(self.requestName)")
+                }
             }
+        }
+
+        if outNode != nil {
+            emitMethod(withQueue: true)
+            gen.newLine()
+            emitMethod(withQueue: false)
+        } else {
+            emitMethod(withQueue: false)
         }
     }
 }
